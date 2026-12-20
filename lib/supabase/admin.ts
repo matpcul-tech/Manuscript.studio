@@ -1,20 +1,23 @@
-import { createClient } from '@supabase/supabase-js';
+import { createNeonCompatClient } from '@/lib/neon/compat';
+import { sqlQuery } from '@/lib/neon/db';
 
-// Service-role Supabase client for server-side workers (Inngest jobs).
-// Bypasses RLS, so use ONLY in server-only code paths. Never import this
-// from a Client Component or expose it via a public route. The worker uses
-// it for two things: updating generation_jobs rows and broadcasting tokens
-// on Realtime channels. No cookies, no user session - it's an unattended
-// background process.
+// Server-only Neon admin client (bypasses per-user scoping for Inngest jobs,
+// Stripe webhooks, generation limit checks, and account deletion).
 export function createAdminClient() {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!url || !key) {
-    throw new Error(
-      'Supabase admin client requires NEXT_PUBLIC_SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY env vars.'
-    );
-  }
-  return createClient(url, key, {
-    auth: { persistSession: false, autoRefreshToken: false },
-  });
+  const base = createNeonCompatClient(null);
+  return {
+    ...base,
+    auth: {
+      admin: {
+        async deleteUser(userId: string) {
+          try {
+            await sqlQuery('DELETE FROM auth.users WHERE id = $1', [userId]);
+            return { data: { user: null }, error: null };
+          } catch (err: any) {
+            return { data: { user: null }, error: { message: err?.message || 'Failed to delete user' } };
+          }
+        },
+      },
+    },
+  };
 }
